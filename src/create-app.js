@@ -5,8 +5,8 @@ import {auth,login} from './auth.js';
 import {ingestSchema,worklist,measures} from './domain.js';
 import {ingest,lookup,lock,rebuild,recordFailure,AppError} from './store.js';
 import {transaction} from './db.js';
-export function createApp(db,{log=line=>console.log(JSON.stringify(line))}={}){
- const app=express();app.disable('x-powered-by');
+export function createApp(db,{log=line=>console.log(JSON.stringify(line)),app=express()}={}){
+ app.disable('x-powered-by');
  app.use((req,res,next)=>{req.requestId=randomUUID();const start=Date.now();res.set({'X-Request-ID':req.requestId,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'"});
  res.on('finish',()=>log({event:'request',request_id:req.requestId,route:req.route?.path||'unmatched',method:['GET','POST'].includes(req.method)?req.method:'other',status:res.statusCode,duration_ms:Date.now()-start}));next();});
  app.use(express.json({limit:'512kb'}));

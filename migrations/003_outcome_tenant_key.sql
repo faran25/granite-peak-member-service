@@ -1,0 +1,3 @@
+ALTER TABLE outcomes DROP CONSTRAINT IF EXISTS outcomes_pkey;
+ALTER TABLE outcomes ADD PRIMARY KEY(tenant,id);
+INSERT INTO schema_migrations VALUES(3) ON CONFLICT DO NOTHING;

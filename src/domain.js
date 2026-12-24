@@ -36,7 +36,7 @@ export function build(events,local=[]){
   const m={};for(const r of ordered)for(const [k,v] of Object.entries(r))if(v!==null&&v!==undefined)m[k]=v;
   const gapRows=[...rs].filter(r=>r.open_gaps!=null).sort((a,b)=>a.snapshot_date.localeCompare(b.snapshot_date)||((Date.parse(a.last_contact_at)||0)-(Date.parse(b.last_contact_at)||0))||hash(a).localeCompare(hash(b)));
   const gapRow=gapRows.at(-1);m.open_gaps=[...(gapRow?.open_gaps||[])];m.snapshot_date=[...rs.map(r=>r.snapshot_date)].sort().at(-1);
-  m.outreach_opt_out=rs.some(r=>r.outreach_opt_out===true);
+  m.outreach_opt_out=rs.some(r=>r.outreach_opt_out===true)||!rs.some(r=>typeof r.outreach_opt_out==='boolean');
   m.enrollment_status=rs.some(r=>r.enrollment_status==='deceased')?'deceased':rs.some(r=>r.enrollment_status==='pending')?'pending':rs.some(r=>r.enrollment_status==='active')?'active':'pending';
   m.open_gaps=m.open_gaps.filter(g=>!claims.some(c=>source_ids.includes(c.member_id)&&claimMap[c.code]===g&&c.service_date>=(gapRow?.snapshot_date||m.snapshot_date)));
   const history=local.filter(o=>source_ids.includes(o.source_anchor)).sort((a,b)=>new Date(a.occurred_at)-new Date(b.occurred_at)||a.id.localeCompare(b.id));
