@@ -90,7 +90,7 @@ npx --yes vercel@69.10.0 deploy --prod --yes
 
 Use the existing accounts/projects and stay on Free; do not provision paid resources. Vercel builds only `public/` and proxies `/v1/*`, `/health`, `/ready`, and `/admin` to Render. Database and auth connections remain in the Java server. Vercel's existing server-side environment configuration is not embedded in static assets. Render Free sleeps after 15 idle minutes and can take about a minute to wake; first requests can be slow or require retry. This free deployment cannot promise an always-warm latency SLO.
 
-The initial Render startup exceeded a six-second database connection budget during cold TLS initialization. The JVM now allows a 30-second pool connection wait; subsequent health, readiness, replay and persistence checks succeeded. Startup failure logs contain only allowlisted exception class names, with no stack traces or raw configuration.
+The initial Render startup hit a six-second PostgreSQL connection timeout; the underlying cold-start delay was not independently isolated. The JVM now allows a 30-second pool connection wait; subsequent health, readiness, replay and persistence checks succeeded. Startup failure logs contain only allowlisted exception class names, with no stack traces or raw configuration.
 
 ## Assumptions and discovered defects
 
@@ -108,7 +108,7 @@ These choices are implementation assumptions, **not stakeholder-confirmed rules*
 
 ## Deployment verification results
 
-- Final public Vercel landing, Java health, database readiness and authenticated admin page: 200. Member lookup without authentication: 401. Cross-tenant lookup and outcome writes through Vercel: 404.
+- Final public Vercel landing, Java health, database readiness and admin sign-in page: 200. Status data requires an administrator session. Member lookup without authentication: 401. Cross-tenant lookup and outcome writes through Vercel: 404.
 - All four supplied exports were ingested: 115 source members and eight claims; 123 immutable source events yield 114 golden members. Repeated and four concurrent file replays left member counts and canonical values unchanged. The pre-Java baseline matched after the Java deployment and Vercel cutover.
 - An isolated invented member's outcome and the same persisted session survived an actual local JVM restart, deployment to Render and the Vercel cutover. The test tenant was removed afterwards. The assessment tenant's provided records were not given artificial contact outcomes.
 - The complete final **16-test Java suite passed** with PostgreSQL: zero failures, errors or skips. The Java Docker image built successfully on Render; Docker was unavailable locally, so local testing used the packaged JAR.
