@@ -2,7 +2,7 @@
 
 Java 21 / Spring Boot 3.5.16 API with persistent PostgreSQL golden records, source provenance, tenant-scoped sessions, and durable contact outcomes. The minimal admin view shows ingestion freshness and failures; there is no worklist UI.
 
-Public entry point: **https://granite-peak-member-service.vercel.app**. The intended Java deployment uses Vercel as the public status site and API reverse proxy, Render Free for the JVM, and the existing Neon Free PostgreSQL database in US East. Deployment verification results are recorded below once cutover is complete. Java does not execute inside Vercel Functions.
+Public entry point: **https://granite-peak-member-service.vercel.app**. The deployed Java service uses Vercel as the public status site and API reverse proxy, Render Free for the JVM, and the existing Neon Free PostgreSQL database in US East. Java origin: https://granite-peak-member-api.onrender.com. Verified December 25, 2026 (IST). Java does not execute inside Vercel Functions.
 
 ## Run locally
 
@@ -71,7 +71,26 @@ node --env-file=YOUR_PRIVATE_CLIENT_ENV scripts/ingest.js \
   .local/input/members_page_3.json .local/input/recent_claims.json
 ```
 
+Freshness describes successful request batches, not completion of all vendor pages. Replay refreshes the import timestamp; the source snapshot date is displayed separately. There is no manifest completeness tracker, so a failed page must be retried before declaring a nightly export complete.
+
 Nightly ingestion is **manual**, not scheduled. The illustrative vendor `.example` API is not contacted. The endpoint reports ingest failures and `/admin` shows failures and freshness older than 24 hours; no external alert delivery is configured. For a future vendor adapter, honor its five-requests/second limit and `Retry-After`; do not run an infinite scheduler in an HTTP function.
+
+## Deploy and operate
+
+The existing Render service is `srv-dcmnme2vcj2c73b33750`, on **Free**, Docker, **Virginia**, with `PORT=8080`, `/ready` as health check, and the same pooled Neon database provisioned in `iad1`. No database was replaced or reset during the Java migration. `render.yaml` records the configuration, with the database secret intentionally absent. Set that value privately in Render if recreating the service. The direct Render origin enforces the same application authentication as the Vercel route.
+
+Deployments are manual. GitHub pushes preserve implementation history; Render auto-deploy is off, and no Vercel GitHub auto-deploy integration was configured. After tests pass:
+
+```sh
+render deploys create srv-dcmnme2vcj2c73b33750 --commit FULL_GIT_SHA --confirm --wait
+# Verify the Java origin before switching/redeploying Vercel.
+npx --yes vercel@69.10.0 link --project granite-peak-member-service
+npx --yes vercel@69.10.0 deploy --prod --yes
+```
+
+Use the existing accounts/projects and stay on Free; do not provision paid resources. Vercel builds only `public/` and proxies `/v1/*`, `/health`, `/ready`, and `/admin` to Render. Database and auth connections remain in the Java server. Vercel's existing server-side environment configuration is not embedded in static assets. Render Free sleeps after 15 idle minutes and can take about a minute to wake; first requests can be slow or require retry. This free deployment cannot promise an always-warm latency SLO.
+
+The initial Render startup exceeded a six-second database connection budget during cold TLS initialization. The JVM now allows a 30-second pool connection wait; subsequent health, readiness, replay and persistence checks succeeded. Startup failure logs contain only allowlisted exception class names, with no stack traces or raw configuration.
 
 ## Assumptions and discovered defects
 
@@ -86,6 +105,15 @@ These choices are implementation assumptions, **not stakeholder-confirmed rules*
 - Consent is sticky: any opt-out evidence blocks outreach. Enrollment is conservative: deceased wins over pending, pending over active, across all versions and duplicates. Only active members are contactable. This means an old restriction cannot be automatically cleared by a newer permissive source record; a governed correction workflow is a cut.
 - Priority is assumed, deterministic and risk-dominant: `riskRank*10000 + remainingGapCount*1000 + daysSinceContact`. Very High/High/Moderate/Low ranks are 4/3/2/1; unknown risk is 0. Days are floored in UTC, clamped to 0–365; never contacted is 366. Ties use golden ID ascending. Zero-gap, opted-out, pending, deceased and review records are excluded.
 - Golden IDs derive from the lexicographically smallest source alias. When merges change a golden ID, historical golden redirects and source aliases preserve lookup. Outcome histories are anchored to a source alias and reconnected transactionally during rebuilds. Local server-timestamped outcomes survive imports, restarts and merges; older vendor contact history cannot overwrite newer local contact history.
+
+## Deployment verification results
+
+- Final public Vercel landing, Java health, database readiness and authenticated admin page: 200. Member lookup without authentication: 401. Cross-tenant lookup and outcome writes through Vercel: 404.
+- All four supplied exports were ingested: 115 source members and eight claims; 123 immutable source events yield 114 golden members. Repeated and four concurrent file replays left member counts and canonical values unchanged. The pre-Java baseline matched after the Java deployment and Vercel cutover.
+- An isolated invented member's outcome and the same persisted session survived an actual local JVM restart, deployment to Render and the Vercel cutover. The test tenant was removed afterwards. The assessment tenant's provided records were not given artificial contact outcomes.
+- The complete final **16-test Java suite passed** with PostgreSQL: zero failures, errors or skips. The Java Docker image built successfully on Render; Docker was unavailable locally, so local testing used the packaged JAR.
+- Final warmed Vercel lookup measurement: **30 sequential authenticated requests**, 114 golden members, no intentional competing load. From the India workstation, **end-to-end p95 was 550 ms**. The same 30 generated request IDs matched Render's structured logs, giving **Java handler p95 12 ms**, including session validation and database lookup, excluding network transit. Earlier direct-origin warm measurements were 602 ms end-to-end / 97 ms handler p95. These small warm tests do not validate the 5M-member target, cold starts, or a population-level SLO; the measured India end-to-end path exceeds 200 ms.
+- Public requests for `.env.local` and ignored source-export paths returned 404. A scan of public Git history found no supplied source IDs, phone values or live database credentials. Production checks emitted aggregate results only.
 
 ## Local verification results
 
