@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS tenants(id text PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS actors(id text PRIMARY KEY, tenant text NOT NULL REFERENCES tenants(id), password_hash text NOT NULL, role text NOT NULL CHECK(role IN ('admin','manager')));
+CREATE TABLE IF NOT EXISTS sessions(token_hash text PRIMARY KEY, actor text NOT NULL REFERENCES actors(id), last_seen timestamptz NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS source_events(tenant text NOT NULL REFERENCES tenants(id), feed text NOT NULL, hash text NOT NULL, kind text NOT NULL, payload jsonb NOT NULL, PRIMARY KEY(tenant,feed,hash));
+CREATE TABLE IF NOT EXISTS members(tenant text NOT NULL REFERENCES tenants(id), id text NOT NULL, data jsonb NOT NULL, PRIMARY KEY(tenant,id));
+CREATE TABLE IF NOT EXISTS aliases(tenant text NOT NULL, source_id text NOT NULL, member_id text NOT NULL, PRIMARY KEY(tenant,source_id), FOREIGN KEY(tenant,member_id) REFERENCES members(tenant,id) DEFERRABLE INITIALLY DEFERRED);
+CREATE TABLE IF NOT EXISTS outcomes(id text PRIMARY KEY, tenant text NOT NULL, member_id text NOT NULL, source_anchor text NOT NULL, actor text NOT NULL REFERENCES actors(id), outcome text NOT NULL, occurred_at timestamptz NOT NULL, FOREIGN KEY(tenant,member_id) REFERENCES members(tenant,id) DEFERRABLE INITIALLY DEFERRED);
+CREATE TABLE IF NOT EXISTS ingest_status(tenant text PRIMARY KEY REFERENCES tenants(id), last_success timestamptz, last_failure timestamptz, snapshot_date text, error_code text);
+CREATE INDEX IF NOT EXISTS members_manager ON members(tenant,(data->>'care_manager'));
+CREATE INDEX IF NOT EXISTS outcomes_member ON outcomes(tenant,member_id,occurred_at DESC);
+INSERT INTO schema_migrations VALUES(1) ON CONFLICT DO NOTHING;
