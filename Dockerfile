@@ -10,6 +10,5 @@ WORKDIR /app
 COPY --from=build /build/target/member-service-1.0.0.jar app.jar
 RUN useradd --system --uid 10001 app
 USER app
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError"
 EXPOSE 8080
-CMD ["java", "-jar", "app.jar"]
+CMD ["java", "-XX:MaxRAMPercentage=65", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]

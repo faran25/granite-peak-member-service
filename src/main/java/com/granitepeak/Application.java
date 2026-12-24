@@ -13,7 +13,16 @@ import org.springframework.context.annotation.Bean;
 @SpringBootApplication
 public class Application {
   public static void main(String[] args) {
-    SpringApplication.run(Application.class, args);
+    try {
+      SpringApplication.run(Application.class, args);
+    } catch (Throwable failure) {
+      java.util.List<String> types = new java.util.ArrayList<>();
+      for (Throwable cause = failure; cause != null && types.size() < 12; cause = cause.getCause())
+        types.add(cause.getClass().getSimpleName());
+      System.err.println(
+          Json.write(java.util.Map.of("event", "startup_failed", "exception_types", types)));
+      System.exit(1);
+    }
   }
 
   @Bean
@@ -36,12 +45,12 @@ public class Application {
             + uri.getPath()
             + "?"
             + query
-            + "&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory&reWriteBatchedInserts=true&prepareThreshold=0&connectTimeout=5&socketTimeout=20&ApplicationName=granite-java");
+            + "&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory&reWriteBatchedInserts=true&prepareThreshold=0&connectTimeout=10&socketTimeout=20&ApplicationName=granite-java");
     c.setUsername(URLDecoder.decode(credentials[0], StandardCharsets.UTF_8));
     c.setPassword(URLDecoder.decode(credentials[1], StandardCharsets.UTF_8));
     c.setMaximumPoolSize(4);
     c.setMinimumIdle(0);
-    c.setConnectionTimeout(6000);
+    c.setConnectionTimeout(30000);
     c.setInitializationFailTimeout(-1);
     return new HikariDataSource(c);
   }
