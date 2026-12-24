@@ -2,6 +2,8 @@
 
 The assessment service runs Java 21/Spring Boot on Render, with Vercel providing the public status site and API reverse proxy. Neon PostgreSQL stores tenant-scoped immutable source events, materialized golden records, aliases, historical redirects, sessions and local outcomes. Tenant-composite keys, parameterized queries, atomic transactions and a per-tenant advisory lock protect replay and associations. The JVM uses a small Hikari pool against Neon's pooled endpoint.
 
+Public reviewer sign-ins receive isolated, one-hour invented-data workspaces.
+
 At 5M members per tenant across approximately 120 feeds, replace request-time full rebuilds with nightly manifests in encrypted object storage and a durable queue. Validate and split each manifest into bounded chunks. Return a job ID; workers acknowledge chunks only after transaction commit. Apply per-feed and per-tenant concurrency limits, queue-depth admission limits, bounded worker pools and database connection budgets. Pause producers under database saturation; honor vendor 429 Retry-After with jitter and a five-requests/second limiter.
 
 Partition PostgreSQL evidence and aliases by tenant and indexed identity blocks; update affected components incrementally. Relational constraints and transactions favor trustworthy alias/outcome relationships but require careful partitioning and index maintenance. Object storage offers cheaper raw provenance retention, while PostgreSQL keeps queryable state. Avoid unbounded candidate scans; large ambiguous components need review workflows.

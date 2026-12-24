@@ -4,6 +4,57 @@ Java 21 / Spring Boot 3.5.16 API with persistent PostgreSQL golden records, sour
 
 Public entry point: **https://granite-peak-member-service.vercel.app**. The deployed Java service uses Vercel as the public status site and API reverse proxy, Render Free for the JVM, and the existing Neon Free PostgreSQL database in US East. Java origin: https://granite-peak-member-api.onrender.com. Verified December 25, 2026 (IST). Java does not execute inside Vercel Functions.
 
+## Reviewer access — no private credentials needed
+
+Open **https://granite-peak-member-service.vercel.app/admin** and use:
+
+| Field | Public demo value |
+| --- | --- |
+| Actor | `reviewer-demo` |
+| Password | `GranitePeak-Demo-2026` |
+
+These are intentionally public **demo-launch details**, not credentials for the assessment tenant. Every successful demo sign-in creates a new isolated workspace, preloaded only with the invented fixtures committed in [demo/members.json](src/main/resources/demo/members.json) and [demo/claims.json](src/main/resources/demo/claims.json). A public sign-in never resumes another reviewer's workspace or exposes the supplied exports. Your returned session token is private to your workspace; keep it in your local API client.
+
+Each workspace starts with **seven source members, one claim and six golden members**. Robert/Bob merge, their GSD gap closes through the alias claim, two ambiguous records stay separate, and the worklist excludes opted-out, pending and review records. All implemented read, ingest and outcome APIs are available within your own demo workspace.
+
+Demo sessions expire after 15 idle minutes or one hour absolute. Each subsequent sign-in starts fresh, so reuse the same token for the entire API walkthrough. A separate browser sign-in creates a different workspace from an API sign-in. Public demo limits: 20 sign-in attempts per 15 minutes globally, 20 retained workspaces, 200 source events and 100 contact outcomes per workspace. A 429 means the shared demo is at capacity; retry later. Expired workspace data is cleaned on the next demo sign-in. There is no background cleanup scheduler.
+
+### One-command deployed check
+
+With Node 22 or later, run `node scripts/demo-check.js` from the repository. It needs no private environment file or account setup. It creates two demo workspaces, checks matching, claims, exact replay, priority exclusions, outcome retry and isolation, then signs out. Only aggregate results print. Run it once rather than repeatedly creating workspaces against the shared free-tier limits.
+
+### API walkthrough
+
+Use a REST client such as Postman. Set `Content-Type: application/json` for each POST. The first request needs no bearer token:
+
+```http
+POST https://granite-peak-member-service.vercel.app/v1/session
+```
+
+```json
+{"actor":"reviewer-demo","password":"GranitePeak-Demo-2026"}
+```
+
+Expect 200 and a `token`. For all remaining requests, set `Authorization: Bearer YOUR_RETURNED_TOKEN`. Never put tokens or member values into URLs. Use the following POST routes and JSON bodies:
+
+| Test | Route and JSON body | Expected |
+| --- | --- | --- |
+| Alias merge | `/v1/members/lookup` with `{"id":"REV-001"}`, then `{"id":"REV-002"}` | Same golden ID; both aliases; remaining gap `EED` |
+| Priority and exclusions | `/v1/worklist` with `{"care_manager":"Review Manager"}` | Two entries: Robert/Bob before Avery; excludes opted-out, pending and ambiguous fixtures |
+| Search | `/v1/members/search` with `{"care_manager":"Review Manager","measure":"EED"}` | Five golden records; search retains restricted records, while outreach excludes them |
+| Replay members | `/v1/ingest` with the complete committed `demo/members.json` body | `inserted_events:0`, `members:6` |
+| Replay claim | `/v1/ingest` with the complete committed `demo/claims.json` body | `inserted_events:0`, `members:6`; GSD remains closed |
+| Log outcome | `/v1/outcomes` with `{"member_id":"REV-003","outcome":"no_answer","request_id":"f30c929e-3598-49f2-9ad0-257b760734c1"}` | 201; repeating the same request does not duplicate it |
+| Outcome history | `/v1/outcomes/history` with `{"member_id":"REV-003"}` | Exactly one outcome after the preceding repeated request; remains after imports |
+| Consent exclusion | `/v1/outcomes` with `{"member_id":"REV-004","outcome":"no_answer","request_id":"b1c98053-d8a5-4a67-a2c9-00ef1c4cccd4"}` | 409 `not_contactable` |
+| Failure reporting | `/v1/ingest` with `{}`, then `/v1/status` with `{}` | 400 sanitized error, then status `failed:true`; replay a valid fixture to clear it |
+| Authentication | Repeat a lookup without Authorization | 401 |
+| Logout | `/v1/logout` with `{}`, then reuse the token | 204, then protected requests return 401 |
+
+For a manual cross-tenant test, sign in twice and retain both returned tokens. With the first token import a new invented member using the documented envelope and a unique source ID. Lookup of that ID with the second token returns 404. Both sessions have their own preloaded fixtures; identical fixture IDs do not share records or outcomes across workspaces.
+
+The supplied assessment exports remain in the protected tenant with 114 golden records. Public fixtures support reproducible deployed testing without publishing those records or live infrastructure credentials. PostgreSQL integration tests additionally verify the real import baseline, concurrency and isolation. The demo launch details cannot recover an expired workspace or its private token.
+
 ## Run locally
 
 Requires JDK 21 and a PostgreSQL database. Maven is supplied through `mvnw`.
@@ -28,9 +79,9 @@ To create an initial account, set `BOOTSTRAP_TENANT`, `BOOTSTRAP_ACTOR`, `BOOTST
 
 Docker: `docker build -t granite-members .`, then `docker run --rm -p 8080:8080 --env-file YOUR_PRIVATE_ENV_FILE granite-members`. The multi-stage image builds with Java 21 and runs as a non-root user. Docker is separate packaging; Vercel does not run this image.
 
-## Authorized reviewer access
+## Private assessment-tenant access
 
-The repository owner has a locally generated admin account in **`.local/reviewer.env`**, excluded from Git, Docker, and Vercel uploads. Obtain a dedicated reviewer account from the owner through a private channel; live credentials are never published here. Visit `/admin` to sign in and inspect freshness. API clients first exchange actor/password for a session token. Tokens are random, stored only as SHA-256 hashes, and expire after **15 minutes idle** or eight hours absolute. Browser admin tokens stay in memory. Explicit refresh is user activity; there is no background keepalive. Logout revokes the token. Passwords use salted scrypt; the Java implementation accepts the hashes created before the Java migration.
+The repository owner has a locally generated admin account in **`.local/reviewer.env`**, excluded from Git, Docker, and Vercel uploads. Reviewers can use the public demo above without contacting the owner. The private account is for owner access to the supplied assessment exports; its live credentials are not published. Visit `/admin` to sign in and inspect freshness. API clients first exchange actor/password for a session token. Tokens are random, stored only as SHA-256 hashes, and expire after **15 minutes idle** or eight hours absolute for private accounts (one hour for demo workspaces). Browser admin tokens stay in memory. Explicit refresh is user activity; there is no background keepalive. Logout revokes the token. Passwords use salted scrypt; the Java implementation accepts the hashes created before the Java migration.
 
 Actor identity is globally unique and is provisioned by the server administrator. Its tenant and role come from PostgreSQL, never from a request's tenant parameter. Administrators import and inspect ingestion status. Both roles can read records and log outcomes within their tenant. Per-care-manager authorization within a tenant is outside this assessment implementation.
 
@@ -44,7 +95,7 @@ All `/v1` endpoints except login require `Authorization: Bearer SESSION_TOKEN`. 
 | `GET /admin` | — | Administrator login and freshness view |
 | `GET /health` | — | `200 {"status":"ok"}` for process liveness |
 | `GET /ready` | — | `200 {"status":"ready"}` when current schema is accessible; otherwise sanitized 503 |
-| `POST /v1/session` | `actor`, `password` | `token`, `expires_in:28800`, `idle_timeout:900` |
+| `POST /v1/session` | `actor`, `password` | `token`, `expires_in:28800` (demo: 3600), `idle_timeout:900` |
 | `POST /v1/logout` | `{}` | 204 |
 | `POST /v1/ingest` | See import format below | `inserted_events`, golden `members` count |
 | `POST /v1/members/lookup` | `id` (source alias, current or historical golden ID) | Golden member, source aliases and review flag; otherwise 404 |
@@ -56,11 +107,11 @@ All `/v1` endpoints except login require `Authorization: Bearer SESSION_TOKEN`. 
 
 Outcome enum: `reached`, `no_answer`, `voicemail`, `declined`, `wrong_number`. Reusing an outcome request ID with different content/actor/member yields 409. Outcomes require an active, consenting, non-review member. Outcomes do not themselves close clinical gaps or update consent.
 
-Errors contain only `error` and server-generated `request_id`: 400 invalid request, 401 absent/expired session, 403 role restriction, 404 unknown or cross-tenant member, 409 capacity/contactability/idempotency conflict, 413 oversized body, 429 sign-in limit, 500 sanitized internal failure, 503 readiness failure. Unknown JSON fields are rejected. Login allows ten attempts per actor per 15-minute window, including successful attempts. This protects the assessment service but permits actor-specific denial of service; distributed/IP-aware abuse protection is a production cut.
+Errors contain only `error` and server-generated `request_id`: 400 invalid request, 401 absent/expired session, 403 role restriction, 404 unknown or cross-tenant member, 409 capacity/contactability/idempotency conflict, 413 oversized body, 429 sign-in limit, 500 sanitized internal failure, 503 readiness failure. Unknown JSON fields are rejected. Private-account login allows ten attempts per actor per 15-minute window, including successful attempts; public demo launch allows twenty shared attempts. This protects the assessment service but permits actor-specific denial of service; distributed/IP-aware abuse protection is a production cut.
 
 ## Importing exports
 
-Member import envelope: `{"kind":"members","feed":"veridian","snapshot_date":"YYYY-MM-DD","data":[...]}`. Claim envelope: `{"kind":"claims","feed":"veridian","data":[...]}`. Source pagination envelope fields are deliberately removed by the client. Do not send metadata as a data import. Request limit: 200 records / 512 KiB. Assessment tenant cap: 2,000 distinct source events. Requests are atomic; invalid batches are rejected and recorded as failed, without partial member changes. Retrying exact valid records does not change member counts or values. Ingestion status timestamps may change.
+Member import envelope: `{"kind":"members","feed":"veridian","snapshot_date":"YYYY-MM-DD","data":[...]}`. Claim envelope: `{"kind":"claims","feed":"veridian","data":[...]}`. Source pagination envelope fields are deliberately removed by the client. Do not send metadata as a data import. Request limit: 200 records / 512 KiB. Assessment tenant cap: 2,000 distinct source events; demo workspace cap: 200. Requests are atomic; invalid batches are rejected and recorded as failed, without partial member changes. Retrying exact valid records does not change member counts or values. Ingestion status timestamps may change.
 
 Keep the five original files only in ignored `.local/input/`. The optional client reads files locally, sends bodies over HTTPS and prints aggregate results only:
 

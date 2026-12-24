@@ -28,7 +28,7 @@ class Database {
     tx.executeWithoutResult(
         status -> {
           jdbc.execute("SELECT pg_advisory_xact_lock(10101)");
-          for (int i = 1; i <= 3; i++) {
+          for (int i = 1; i <= 4; i++) {
             boolean exists =
                 jdbc.queryForObject(
                     "SELECT to_regclass('schema_migrations') IS NOT NULL", Boolean.class);
@@ -42,7 +42,8 @@ class Database {
                 List.of(
                         "001_initial.sql",
                         "002_auth_limits_redirects.sql",
-                        "003_outcome_tenant_key.sql")
+                        "003_outcome_tenant_key.sql",
+                        "004_demo_workspaces.sql")
                     .get(i - 1);
             try {
               jdbc.execute(
@@ -160,7 +161,8 @@ class Database {
             int n =
                 jdbc.queryForObject(
                     "SELECT count(*) FROM source_events WHERE tenant=?", Integer.class, tenant);
-            if (n > 2000) throw new Problem(409, "tenant_capacity_exceeded");
+            if (n > (tenant.startsWith("demo-") ? 200 : 2000))
+              throw new Problem(409, "tenant_capacity_exceeded");
             int count =
                 inserted > 0
                     ? rebuild(tenant)

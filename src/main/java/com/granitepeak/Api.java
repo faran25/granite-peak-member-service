@@ -36,7 +36,7 @@ class Api {
     try {
       if (!Boolean.TRUE.equals(
           db.jdbc.queryForObject(
-              "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=3)", Boolean.class)))
+              "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=4)", Boolean.class)))
         throw new IllegalStateException();
       return Map.of("status", "ready");
     } catch (Exception e) {
@@ -167,6 +167,10 @@ class Api {
               || !"active".equals(m.get("enrollment_status"))
               || Boolean.TRUE.equals(m.get("review_required")))
             throw new Problem(409, "not_contactable");
+          if (a.tenant().startsWith("demo-")
+              && db.jdbc.queryForObject(
+                      "SELECT count(*) FROM outcomes WHERE tenant=?", Integer.class, a.tenant())
+                  >= 100) throw new Problem(409, "demo_outcome_capacity_exceeded");
           db.jdbc.update(
               "INSERT INTO outcomes VALUES(?,?,?,?,?,?,now())",
               id,

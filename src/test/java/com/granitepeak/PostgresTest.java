@@ -93,6 +93,96 @@ class PostgresTest {
   }
 
   @Test
+  void publicDemoCredentialsCreateIsolatedBoundedExpiringWorkspaces() throws Exception {
+    int protectedCount = db.members("granite-peak").size();
+    var first = auth.login(Sandbox.ACTOR, Sandbox.PASSWORD);
+    var second = auth.login(Sandbox.ACTOR, Sandbox.PASSWORD);
+    String firstToken = str(first, "token"), secondToken = str(second, "token");
+    var a = auth.authenticate("Bearer " + firstToken);
+    var b = auth.authenticate("Bearer " + secondToken);
+    try {
+      assertFalse(a.tenant().equals(b.tenant()), "Public sign-ins must never share a workspace");
+      assertEquals(3600, first.get("expires_in"));
+      assertEquals(6, db.members(a.tenant()).size());
+      assertEquals(
+          2,
+          Merge.worklist(db.members(a.tenant()), "Review Manager", java.time.Instant.now()).size());
+      assertEquals(List.of("EED"), db.lookup(a.tenant(), "REV-001").get("open_gaps"));
+      assertTrue(
+          db.lookup(a.tenant(), "REV-001")
+              .get("id")
+              .equals(db.lookup(a.tenant(), "REV-002").get("id")));
+      String requestId = UUID.randomUUID().toString();
+      call(
+          "outcomes",
+          Map.of("member_id", "REV-003", "outcome", "reached", "request_id", requestId),
+          firstToken,
+          201);
+      assertEquals(
+          0,
+          ((List<?>)
+                  call("outcomes/history", Map.of("member_id", "REV-003"), secondToken, 200)
+                      .get("data"))
+              .size());
+      var unique = MergeTest.member("ONLY-IN-FIRST-WORKSPACE");
+      unique.put("first_name", "Unique");
+      unique.put("phone", "2025550198");
+      call("ingest", MergeTest.batch(List.of(unique)), firstToken, 200);
+      call("members/lookup", Map.of("id", "ONLY-IN-FIRST-WORKSPACE"), secondToken, 404);
+      var protectedIds =
+          db.jdbc.queryForList(
+              "SELECT source_id FROM aliases WHERE tenant=? ORDER BY source_id LIMIT 1",
+              String.class,
+              "granite-peak");
+      if (!protectedIds.isEmpty())
+        call("members/lookup", Map.of("id", protectedIds.getFirst()), firstToken, 404);
+      int before =
+          db.jdbc.queryForObject(
+              "SELECT count(*) FROM source_events WHERE tenant=?", Integer.class, a.tenant());
+      var tooMany = new ArrayList<Map<String, Object>>();
+      for (int i = 0; i < 200; i++) tooMany.add(MergeTest.member("CAP-" + i));
+      call("ingest", MergeTest.batch(tooMany), firstToken, 409);
+      assertEquals(
+          before,
+          db.jdbc.queryForObject(
+              "SELECT count(*) FROM source_events WHERE tenant=?", Integer.class, a.tenant()));
+      String golden = str(db.lookup(a.tenant(), "REV-003"), "id");
+      db.jdbc.update(
+          "INSERT INTO outcomes SELECT 'cap-'||n,?,?,?,?,'reached',now() FROM generate_series(1,99)"
+              + " n",
+          a.tenant(),
+          golden,
+          "REV-003",
+          a.id());
+      call(
+          "outcomes",
+          Map.of(
+              "member_id",
+              "REV-003",
+              "outcome",
+              "reached",
+              "request_id",
+              UUID.randomUUID().toString()),
+          firstToken,
+          409);
+      // Expired workspaces lose their sessions and are cleaned without touching the private tenant.
+      db.jdbc.update(
+          "UPDATE demo_workspaces SET expires_at=now()-interval '1 second' WHERE tenant=?",
+          a.tenant());
+      db.tx.executeWithoutResult(status -> new Sandbox(db).cleanupExpired());
+      call("status", Map.of(), firstToken, 401);
+      assertEquals(protectedCount, db.members("granite-peak").size());
+      assertEquals(6, db.members(b.tenant()).size());
+    } finally {
+      db.jdbc.update(
+          "UPDATE demo_workspaces SET expires_at=now()-interval '1 second' WHERE tenant IN (?,?)",
+          a.tenant(),
+          b.tenant());
+      db.tx.executeWithoutResult(status -> new Sandbox(db).cleanupExpired());
+    }
+  }
+
+  @Test
   void concurrentReplayAndRollback() throws Exception {
     var executor = Executors.newFixedThreadPool(3);
     try {

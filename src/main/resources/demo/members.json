@@ -1,0 +1,12 @@
+{
+ "kind":"members","feed":"veridian","snapshot_date":"2026-12-16",
+ "data":[
+  {"member_id":"REV-001","first_name":"Robert","last_name":"Example","birth_year":1960,"phone":"2025550101","care_manager":"Review Manager","risk_level":"High","open_gaps":["EED","GSD"],"outreach_opt_out":false,"enrollment_status":"active","last_contact_at":null},
+  {"member_id":"REV-002","first_name":"Bob","last_name":"Example","birth_year":1960,"phone":"2025550101","care_manager":"Review Manager","risk_level":"High","open_gaps":["EED","GSD"],"outreach_opt_out":false,"enrollment_status":"active","last_contact_at":null},
+  {"member_id":"REV-003","first_name":"Avery","last_name":"Fixture","birth_year":1965,"phone":"2025550102","care_manager":"Review Manager","risk_level":"Low","open_gaps":["EED"],"outreach_opt_out":false,"enrollment_status":"active","last_contact_at":null},
+  {"member_id":"REV-004","first_name":"Taylor","last_name":"Blocked","birth_year":1961,"phone":"2025550103","care_manager":"Review Manager","risk_level":"Very High","open_gaps":["EED"],"outreach_opt_out":true,"enrollment_status":"active","last_contact_at":null},
+  {"member_id":"REV-005","first_name":"Morgan","last_name":"Pending","birth_year":1962,"phone":"2025550104","care_manager":"Review Manager","risk_level":"High","open_gaps":["GSD"],"outreach_opt_out":false,"enrollment_status":"pending","last_contact_at":null},
+  {"member_id":"REV-006","first_name":"Casey","last_name":"Review","birth_year":1962,"phone":"incomplete","care_manager":"Review Manager","risk_level":"High","open_gaps":["EED"],"outreach_opt_out":false,"enrollment_status":"active","last_contact_at":null},
+  {"member_id":"REV-007","first_name":"Casey","last_name":"Review","birth_year":1962,"phone":"2025550105","care_manager":"Review Manager","risk_level":"High","open_gaps":["EED"],"outreach_opt_out":false,"enrollment_status":"active","last_contact_at":null}
+ ]
+}

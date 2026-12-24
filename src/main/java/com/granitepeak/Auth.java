@@ -84,8 +84,15 @@ class Auth {
                 + " login_limits.attempts+1 END,reset_at=CASE WHEN login_limits.reset_at<now() THEN"
                 + " now()+interval '15 minutes' ELSE login_limits.reset_at END RETURNING attempts",
             hash(actor));
-    if (((Number) limits.get("attempts")).intValue() > 10)
+    if (((Number) limits.get("attempts")).intValue() > (Sandbox.ACTOR.equals(actor) ? 20 : 10))
       throw new Problem(429, "login_rate_limited");
+    if (Sandbox.ACTOR.equals(actor)) {
+      if (!MessageDigest.isEqual(
+          password.getBytes(StandardCharsets.UTF_8),
+          Sandbox.PASSWORD.getBytes(StandardCharsets.UTF_8)))
+        throw new Problem(401, "unauthorized");
+      return new Sandbox(db).create();
+    }
     var actors = db.jdbc.queryForList("SELECT * FROM actors WHERE id=?", actor);
     String stored =
         actors.isEmpty()
