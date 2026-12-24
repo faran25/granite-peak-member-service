@@ -7,6 +7,7 @@ export async function rebuild(c,tenant){
  const outcomes=(await c.query('SELECT * FROM outcomes WHERE tenant=$1',[tenant])).rows;
  const {members,aliases}=build(events,outcomes);
  // Deferred tenant-composite FKs keep aliases and histories attached through a merge.
+ await c.query(`INSERT INTO golden_redirects(tenant,old_id,source_anchor) SELECT tenant,id,data->'source_ids'->>0 FROM members WHERE tenant=$1 ON CONFLICT DO NOTHING`,[tenant]);
  await c.query('DELETE FROM aliases WHERE tenant=$1',[tenant]);
  await c.query('DELETE FROM members WHERE tenant=$1',[tenant]);
  for(const m of members)await c.query('INSERT INTO members(tenant,id,data) VALUES($1,$2,$3)',[tenant,m.id,JSON.stringify(m)]);
@@ -29,6 +30,6 @@ export async function ingest(db,tenant,input){
 }
 export async function recordFailure(db,tenant,code){await db.query(`INSERT INTO ingest_status(tenant,last_failure,error_code) VALUES($1,now(),$2) ON CONFLICT(tenant) DO UPDATE SET last_failure=now(),error_code=EXCLUDED.error_code`,[tenant,code]);}
 export async function lookup(c,tenant,id){
- const r=await c.query(`SELECT m.data FROM members m WHERE m.tenant=$1 AND (m.id=$2 OR m.id=(SELECT member_id FROM aliases WHERE tenant=$1 AND source_id=$2))`,[tenant,id]);
+ const r=await c.query(`SELECT m.data FROM members m WHERE m.tenant=$1 AND (m.id=$2 OR m.id=(SELECT member_id FROM aliases WHERE tenant=$1 AND source_id=$2) OR m.id=(SELECT a.member_id FROM golden_redirects g JOIN aliases a ON a.tenant=g.tenant AND a.source_id=g.source_anchor WHERE g.tenant=$1 AND g.old_id=$2))`,[tenant,id]);
  if(!r.rows.length)throw new AppError(404,'not_found');return r.rows[0].data;
 }

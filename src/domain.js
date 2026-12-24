@@ -16,7 +16,7 @@ export const ingestSchema=z.discriminatedUnion('kind',[
  z.object({kind:z.literal('members'),feed:z.literal('veridian'),snapshot_date:date,data:z.array(memberSchema).min(1).max(200)}).strict(),
  z.object({kind:z.literal('claims'),feed:z.literal('veridian'),data:z.array(claimSchema).min(1).max(200)}).strict()
 ]);
-const nick={bob:'robert',bobby:'robert',rob:'robert',liz:'elizabeth',beth:'elizabeth',bill:'william',will:'william',jim:'james',jimmy:'james',mike:'michael',sue:'susan',pat:'patricia'};
+const nick={betty:'elizabeth',eliza:'elizabeth',tom:'thomas',tommy:'thomas',dick:'richard',rick:'richard',joe:'joseph',joey:'joseph',chuck:'charles',charlie:'charles',kate:'katherine',kathy:'katherine',cathy:'katherine',catherine:'katherine',tony:'anthony',andy:'andrew',becky:'rebecca',chris:'christopher',dot:'dorothy',nan:'nancy',peggy:'margaret',maggie:'margaret',jen:'jennifer',jenny:'jennifer',deb:'deborah',debbie:'deborah',jack:'john',johnny:'john',steve:'steven',ron:'ronald',don:'donald',bob:'robert',bobby:'robert',rob:'robert',liz:'elizabeth',beth:'elizabeth',bill:'william',will:'william',jim:'james',jimmy:'james',mike:'michael',sue:'susan',pat:'patricia'};
 const norm=s=>String(s??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 export function identity(m){let p=String(m.phone??'').replace(/\D/g,'');if(p.length===11&&p[0]==='1')p=p.slice(1);const n=norm(m.first_name);const name=n&&norm(m.last_name)&&m.birth_year?[nick[n]||n,norm(m.last_name),m.birth_year].join('|'):null;return {name,phone:p.length===10&&!/^0+$/.test(p)?p:null};}
 export const claimMap=Object.freeze({'EED':'EED','GSD':'GSD','BCS-E':'BCS-E','A1C-LAB':'GSD'});
@@ -25,22 +25,23 @@ export function build(events,local=[]){
  const records=events.filter(e=>e.kind==='members').map(e=>e.payload);const claims=events.filter(e=>e.kind==='claims').map(e=>e.payload);
  const parent=new Map();const find=x=>{if(!parent.has(x))parent.set(x,x);if(parent.get(x)!==x)parent.set(x,find(parent.get(x)));return parent.get(x);};
  const join=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent.set(a<b?b:a,a<b?a:b);};
- const keys=new Map();
- for(const r of records){find(r.member_id);const i=identity(r);if(i.name&&i.phone){const k=i.name+'|'+i.phone;if(keys.has(k))join(r.member_id,keys.get(k));else keys.set(k,r.member_id);}}
+ const keys=new Map(), sourceKeys=new Map();
+ for(const r of records){const i=identity(r);if(i.name&&i.phone){if(!sourceKeys.has(r.member_id))sourceKeys.set(r.member_id,new Set());sourceKeys.get(r.member_id).add(i.name+'|'+i.phone);}}
+ for(const r of records){find(r.member_id);const i=identity(r);if(i.name&&i.phone&&sourceKeys.get(r.member_id)?.size===1){const k=i.name+'|'+i.phone;if(keys.has(k))join(r.member_id,keys.get(k));else keys.set(k,r.member_id);}}
  const groups=new Map();for(const r of records){const root=find(r.member_id);if(!groups.has(root))groups.set(root,[]);groups.get(root).push(r);}
  const aliases=new Map(), members=[];
  for(const [root,rs] of groups){
   const id='g_'+hash(root).slice(0,32);const source_ids=[...new Set(rs.map(r=>r.member_id))].sort();for(const s of source_ids)aliases.set(s,id);
-  const ordered=[...rs].sort((a,b)=>(a.last_contact_at||a.snapshot_date).localeCompare(b.last_contact_at||b.snapshot_date)||hash(a).localeCompare(hash(b)));
+  const ordered=[...rs].sort((a,b)=>(Date.parse(a.last_contact_at||a.snapshot_date)-Date.parse(b.last_contact_at||b.snapshot_date))||hash(a).localeCompare(hash(b)));
   const m={};for(const r of ordered)for(const [k,v] of Object.entries(r))if(v!==null&&v!==undefined)m[k]=v;
-  const gapRows=[...rs].filter(r=>r.open_gaps!=null).sort((a,b)=>a.snapshot_date.localeCompare(b.snapshot_date)||(a.last_contact_at||'').localeCompare(b.last_contact_at||'')||hash(a).localeCompare(hash(b)));
+  const gapRows=[...rs].filter(r=>r.open_gaps!=null).sort((a,b)=>a.snapshot_date.localeCompare(b.snapshot_date)||((Date.parse(a.last_contact_at)||0)-(Date.parse(b.last_contact_at)||0))||hash(a).localeCompare(hash(b)));
   const gapRow=gapRows.at(-1);m.open_gaps=[...(gapRow?.open_gaps||[])];m.snapshot_date=[...rs.map(r=>r.snapshot_date)].sort().at(-1);
   m.outreach_opt_out=rs.some(r=>r.outreach_opt_out===true);
   m.enrollment_status=rs.some(r=>r.enrollment_status==='deceased')?'deceased':rs.some(r=>r.enrollment_status==='pending')?'pending':rs.some(r=>r.enrollment_status==='active')?'active':'pending';
   m.open_gaps=m.open_gaps.filter(g=>!claims.some(c=>source_ids.includes(c.member_id)&&claimMap[c.code]===g&&c.service_date>=(gapRow?.snapshot_date||m.snapshot_date)));
   const history=local.filter(o=>source_ids.includes(o.source_anchor)).sort((a,b)=>new Date(a.occurred_at)-new Date(b.occurred_at)||a.id.localeCompare(b.id));
   const latest=history.at(-1);if(latest&&(!m.last_contact_at||new Date(latest.occurred_at)>=new Date(m.last_contact_at))){m.last_contact_at=new Date(latest.occurred_at).toISOString();m.last_contact_outcome=latest.outcome;}
-  delete m.member_id;Object.assign(m,{id,source_ids,review_required:false});members.push(m);
+  delete m.member_id;Object.assign(m,{id,source_ids,review_required:source_ids.some(s=>sourceKeys.get(s)?.size>1)});members.push(m);
  }
  for(let a=0;a<members.length;a++)for(let b=a+1;b<members.length;b++){
   const ia=groups.get(find(members[a].source_ids[0])).map(identity),ib=groups.get(find(members[b].source_ids[0])).map(identity);

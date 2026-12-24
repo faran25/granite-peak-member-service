@@ -1,5 +1,6 @@
 import pg from 'pg';
-export const pool = new pg.Pool({connectionString:process.env.DATABASE_URL,max:3,idleTimeoutMillis:10000,connectionTimeoutMillis:5000,statement_timeout:15000,application_name:'granite-member-service'});
+const connectionString=process.env.DATABASE_URL?.replace(/sslmode=(require|prefer|verify-ca)/,'sslmode=verify-full');
+export const pool = new pg.Pool({connectionString,max:3,idleTimeoutMillis:10000,connectionTimeoutMillis:5000,statement_timeout:15000,application_name:'granite-member-service'});
 pool.on('error',()=>console.error(JSON.stringify({event:'database_pool_error'})));
 export async function transaction(db, fn) {
  const c=await db.connect();
