@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Granite Peak · Admin status</title>
+<style>body{font:17px system-ui;max-width:720px;margin:7vh auto;padding:24px;background:#f3f5f2;color:#173d36}input,button{display:block;margin:12px 0;padding:12px;font:inherit}pre{white-space:pre-wrap}button{cursor:pointer}label{display:block}</style>
+<h1>Ingestion status</h1><p>Administrator access · Sessions expire after 15 minutes of inactivity.</p>
+<form id="login"><label>Actor<input id="actor" autocomplete="username" required maxlength="160"></label><label>Password<input id="password" type="password" autocomplete="current-password" required maxlength="256"></label><button>Sign in</button></form>
+<section id="status" hidden><button id="refresh">Refresh status</button><button id="logout">Sign out</button><pre id="result"></pre></section><p id="message" role="status"></p><a href="/">Service home</a>
+<script nonce="NONCE">
+(()=>{let token,timer;const $=id=>document.getElementById(id);const clear=()=>{token=undefined;clearTimeout(timer);$('login').hidden=false;$('status').hidden=true;$('result').textContent='';$('password').value='';};
+const call=async(path,body)=>{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});if(!r.ok){if(r.status===401)clear();throw Error(r.status===401?'Session expired or credentials invalid.':r.status===429?'Sign-in limit reached. Try later.':'Request failed.');}return r.status===204?{}:r.json();};
+const refresh=async()=>{try{const s=await call('/v1/status',{});$('result').textContent=['Last successful import: '+(s.last_success||'None'),'Snapshot date: '+(s.snapshot_date||'None'),'Last failed import: '+(s.last_failure||'None'),'Failure: '+(s.error_code||'None'),'Import freshness: '+(s.stale?'Older than 24 hours or never imported':'Within 24 hours')].join('\n');$('message').textContent='';clearTimeout(timer);timer=setTimeout(()=>{clear();$('message').textContent='Session cleared after inactivity.';},900000);}catch(e){$('message').textContent=e.message;}};
+$('login').onsubmit=async e=>{e.preventDefault();try{const s=await call('/v1/session',{actor:$('actor').value,password:$('password').value});token=s.token;$('password').value='';$('login').hidden=true;$('status').hidden=false;await refresh();}catch(e){$('message').textContent=e.message;}};
+$('refresh').onclick=refresh;$('logout').onclick=async()=>{try{await call('/v1/logout',{});}catch{}clear();};window.addEventListener('pagehide',clear);
+})();
+</script></html>

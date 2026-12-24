@@ -1,4 +1,9 @@
 .local
 .env*
-tests
+src
+scripts
+migrations
+target
+node_modules
 .git
+.mvn

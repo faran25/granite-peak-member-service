@@ -1,0 +1,108 @@
+# Granite Peak member service
+
+Java 21 / Spring Boot 3.5.16 API with persistent PostgreSQL golden records, source provenance, tenant-scoped sessions, and durable contact outcomes. The minimal admin view shows ingestion freshness and failures; there is no worklist UI.
+
+Public entry point: **https://granite-peak-member-service.vercel.app**. The intended Java deployment uses Vercel as the public status site and API reverse proxy, Render Free for the JVM, and the existing Neon Free PostgreSQL database in US East. Deployment verification results are recorded below once cutover is complete. Java does not execute inside Vercel Functions.
+
+## Run locally
+
+Requires JDK 21 and a PostgreSQL database. Maven is supplied through `mvnw`.
+
+```sh
+./mvnw test
+./mvnw package
+export DATABASE_URL='postgresql://user:password@localhost:5432/granite?sslmode=disable'
+java -jar target/member-service-1.0.0.jar
+```
+
+Local port defaults to 8080 (`PORT` overrides it). For Neon, use its pooled `DATABASE_URL`, with TLS; Java uses the system CA trust store and verifies the hostname. Pool maximum: four connections, prepared statement threshold zero for PgBouncer. The application applies only unapplied numbered SQL migrations transactionally under an advisory lock. It does not drop or recreate application tables on startup.
+
+To use Vercel's ignored `.env.local` without shell interpolation, optional Node 22 tooling is included:
+
+```sh
+npm ci
+node scripts/run-java.mjs java -jar target/member-service-1.0.0.jar
+```
+
+To create an initial account, set `BOOTSTRAP_TENANT`, `BOOTSTRAP_ACTOR`, `BOOTSTRAP_PASSWORD` (at least 16 characters), and `BOOTSTRAP_ROLE` (`admin` or `manager`) for one startup. An existing actor is preserved. Remove bootstrap configuration afterwards. Alternatively, run `node --env-file=.env.local --env-file=YOUR_PRIVATE_BOOTSTRAP_FILE scripts/create-user.js`. Do not commit that file. Credentials belong in server-side secret configuration only.
+
+Docker: `docker build -t granite-members .`, then `docker run --rm -p 8080:8080 --env-file YOUR_PRIVATE_ENV_FILE granite-members`. The multi-stage image builds with Java 21 and runs as a non-root user. Docker is separate packaging; Vercel does not run this image.
+
+## Authorized reviewer access
+
+The repository owner has a locally generated admin account in **`.local/reviewer.env`**, excluded from Git, Docker, and Vercel uploads. Obtain a dedicated reviewer account from the owner through a private channel; live credentials are never published here. Visit `/admin` to sign in and inspect freshness. API clients first exchange actor/password for a session token. Tokens are random, stored only as SHA-256 hashes, and expire after **15 minutes idle** or eight hours absolute. Browser admin tokens stay in memory. Explicit refresh is user activity; there is no background keepalive. Logout revokes the token. Passwords use salted scrypt; the Java implementation accepts the hashes created before the Java migration.
+
+Actor identity is globally unique and is provisioned by the server administrator. Its tenant and role come from PostgreSQL, never from a request's tenant parameter. Administrators import and inspect ingestion status. Both roles can read records and log outcomes within their tenant. Per-care-manager authorization within a tenant is outside this assessment implementation.
+
+## API contract
+
+All `/v1` endpoints except login require `Authorization: Bearer SESSION_TOKEN`. All POST bodies use `Content-Type: application/json`. Reads use POST deliberately: member IDs and care-manager names must stay out of URL/access logs. Never put member data into query strings or paths.
+
+| Method and route | Body | Response |
+| --- | --- | --- |
+| `GET /` | — | Public status landing page |
+| `GET /admin` | — | Administrator login and freshness view |
+| `GET /health` | — | `200 {"status":"ok"}` for process liveness |
+| `GET /ready` | — | `200 {"status":"ready"}` when current schema is accessible; otherwise sanitized 503 |
+| `POST /v1/session` | `actor`, `password` | `token`, `expires_in:28800`, `idle_timeout:900` |
+| `POST /v1/logout` | `{}` | 204 |
+| `POST /v1/ingest` | See import format below | `inserted_events`, golden `members` count |
+| `POST /v1/members/lookup` | `id` (source alias, current or historical golden ID) | Golden member, source aliases and review flag; otherwise 404 |
+| `POST /v1/members/search` | `care_manager`, `measure`; optional `limit` 1–100 (default 50), `offset` 0–2000 | `data`, `limit`, `offset`; ID ordering |
+| `POST /v1/worklist` | `care_manager` | `as_of`, ordered `data` with `priority_score` |
+| `POST /v1/outcomes` | `member_id`, `outcome`, UUID `request_id` | 201 with outcome `id`; safe to retry same request |
+| `POST /v1/outcomes/history` | `member_id` | `data` containing outcome ID, actor, outcome and server timestamp |
+| `POST /v1/status` | `{}` | Last success/failure, snapshot date, sanitized failure code, `stale`, `failed` |
+
+Outcome enum: `reached`, `no_answer`, `voicemail`, `declined`, `wrong_number`. Reusing an outcome request ID with different content/actor/member yields 409. Outcomes require an active, consenting, non-review member. Outcomes do not themselves close clinical gaps or update consent.
+
+Errors contain only `error` and server-generated `request_id`: 400 invalid request, 401 absent/expired session, 403 role restriction, 404 unknown or cross-tenant member, 409 capacity/contactability/idempotency conflict, 413 oversized body, 429 sign-in limit, 500 sanitized internal failure, 503 readiness failure. Unknown JSON fields are rejected. Login allows ten attempts per actor per 15-minute window, including successful attempts. This protects the assessment service but permits actor-specific denial of service; distributed/IP-aware abuse protection is a production cut.
+
+## Importing exports
+
+Member import envelope: `{"kind":"members","feed":"veridian","snapshot_date":"YYYY-MM-DD","data":[...]}`. Claim envelope: `{"kind":"claims","feed":"veridian","data":[...]}`. Source pagination envelope fields are deliberately removed by the client. Do not send metadata as a data import. Request limit: 200 records / 512 KiB. Assessment tenant cap: 2,000 distinct source events. Requests are atomic; invalid batches are rejected and recorded as failed, without partial member changes. Retrying exact valid records does not change member counts or values. Ingestion status timestamps may change.
+
+Keep the five original files only in ignored `.local/input/`. The optional client reads files locally, sends bodies over HTTPS and prints aggregate results only:
+
+```sh
+# Put SERVICE_URL, INGEST_ACTOR and INGEST_PASSWORD in an ignored env file.
+node --env-file=YOUR_PRIVATE_CLIENT_ENV scripts/ingest.js \
+  .local/input/members_page_1.json .local/input/members_page_2.json \
+  .local/input/members_page_3.json .local/input/recent_claims.json
+```
+
+Nightly ingestion is **manual**, not scheduled. The illustrative vendor `.example` API is not contacted. The endpoint reports ingest failures and `/admin` shows failures and freshness older than 24 hours; no external alert delivery is configured. For a future vendor adapter, honor its five-requests/second limit and `Retry-After`; do not run an infinite scheduler in an HTTP function.
+
+## Assumptions and discovered defects
+
+These choices are implementation assumptions, **not stakeholder-confirmed rules**. Sofia's proposed follow-up confirmation never occurred.
+
+- The actual schema has neither full date of birth nor address. The Stage 1 matching rule cannot be implemented. Automatic identity requires exact normalized nickname/name, birth year and valid ten-digit phone (optional US country code removed). The explicit nickname dictionary lives in `Merge.java`; it is intentionally finite. No fuzzy name-only match occurs. A shared phone or normalized name/year without full agreement flags separate records for review. A source ID with conflicting historical strong identities cannot bridge other people. Review records are excluded from outreach. This favors false negatives over false merges; shared household phones produce many review flags. No manual review-resolution endpoint is implemented.
+- All 115 source IDs are distinct. The current conservative rules yield **114 golden records and 76 review flags**, not an assumed 115 unique people. Phones include incomplete/non-digit values; these remain stored but cannot form a strong identity. Actual exports contain 17 null contact timestamps. Mixed consent encodings are normalized: `Y/yes/TRUE/1` true, `N/no/FALSE/0/empty` false (case-insensitive). Unknown encodings reject the batch. Null/absent consent preserves evidence; if no explicit consent value exists, outreach is blocked.
+- All source versions are retained. Demographic fields take non-null values from ascending `last_contact_at`, with canonical SHA-256 content hash breaking equal-time ties. Absent/null values preserve earlier non-null fields. Required `last_contact_at` must be present; explicit null means never contacted and uses `snapshot_date` at UTC midnight for ordering. An absent snapshot or absent timestamp field rejects the batch. This deliberately adapts the Stage 1 timestamp rule to actual nulls. **Outreach time is not a true demographic-update time**; stale demographics can win. A general vendor update timestamp is needed for production correctness.
+- Gap lists use newest snapshot date first, then contact time and content hash. A newer snapshot can reopen a gap. Local outcomes affect contact history only, not demographics or gaps. Event instants, including timezone offsets, determine ordering. Claim arrival time is not used to decide service chronology.
+- Claim mapping is explicit: `EED → EED`, `GSD → GSD`, `BCS-E → BCS-E`, `A1C-LAB → GSD`; `AWV` and all unknown codes do not close these measures. This is an assessment assumption, **not validated clinical qualification**. Notes are never used for clinical inference. Accepted/reversed status is absent and cannot be validated. A mapped service on/after the relevant gap snapshot closes that measure, including claims after December 16, 2026. Older services do not close newer gaps. Claims with service dates after received dates are rejected. No reversal or future-service policy is inferred.
+- Claims without an explicit ID are deduplicated by canonical content, including received date and note. Changed metadata creates a separate evidence event, but gap closure remains set-based. Unknown source aliases remain pending evidence and reconcile when a member arrives. The provided eight claims all resolve to known aliases.
+- Consent is sticky: any opt-out evidence blocks outreach. Enrollment is conservative: deceased wins over pending, pending over active, across all versions and duplicates. Only active members are contactable. This means an old restriction cannot be automatically cleared by a newer permissive source record; a governed correction workflow is a cut.
+- Priority is assumed, deterministic and risk-dominant: `riskRank*10000 + remainingGapCount*1000 + daysSinceContact`. Very High/High/Moderate/Low ranks are 4/3/2/1; unknown risk is 0. Days are floored in UTC, clamped to 0–365; never contacted is 366. Ties use golden ID ascending. Zero-gap, opted-out, pending, deceased and review records are excluded.
+- Golden IDs derive from the lexicographically smallest source alias. When merges change a golden ID, historical golden redirects and source aliases preserve lookup. Outcome histories are anchored to a source alias and reconnected transactionally during rebuilds. Local server-timestamped outcomes survive imports, restarts and merges; older vendor contact history cannot overwrite newer local contact history.
+
+## Local verification results
+
+Before Java deployment, the full **15-test Java suite passed** against PostgreSQL with zero failures, errors or skips. A local Spring Boot HTTP run imported all four exports, verified four concurrent replays left values unchanged, and confirmed all 114 existing golden records matched the pre-port database baseline. A further regression test verifies password whitespace preservation. An invented outcome and the same authenticated session also survived a real local JVM process restart. Bulk source inserts replaced per-record SQL round trips after a local concurrent replay test exposed a lock wait timeout.
+
+Thirty sequential authenticated local HTTP lookups against the remote US-East Neon database measured **p95 1,029 ms** from this India-based workstation. This includes remote database round trips and does **not** meet the 200 ms target. Production measurements must be reported separately; this small test does not establish 5M-member performance.
+
+## Verification and operational limits
+
+`./mvnw test` runs domain/privacy/password tests. With `DATABASE_URL` set, it additionally runs real PostgreSQL integration tests under isolated, invented tenants and cleans those tenants afterwards. Without it, database tests are skipped and do not count as verified. Existing assessment data is compared read-only by canonical hashes; payloads are never printed. Tests cover conservative matching/ambiguity, offset-aware and equal-time ordering, null preservation, claims/aliases, priority/exclusions, database concurrent replay and rollback, cross-tenant reads/writes, outcome retry/merge/restart durability, session expiration, health/readiness and sanitized failures. Optional `scripts/live-check.js` performs authenticated HTTP ingest/replay and 30 lookup samples using local files; it prints aggregate results only and can compare an ignored persistence baseline.
+
+The small dataset does **not** validate the 5M-member target. Imports rebuild a tenant's materialized golden view in a serialized transaction, with bounded inputs and a hard capacity cap. This is intentionally an assessment implementation. See [ARCHITECTURE.md](ARCHITECTURE.md) for the proposed queued scaling design.
+
+Structured application logs contain only generated request ID, fixed route name, allowlisted method, HTTP status and duration. Request bodies, query strings, arbitrary paths, headers, actors and exception messages are excluded. Framework/access logging is disabled. Responses use no-store and sanitized errors. Raw exports and credentials are excluded from source control and build contexts. Hosted platform access logs still require provider retention/access configuration; users must keep member values out of URLs.
+
+Cut list: automatic nightly scheduler; vendor API client; distributed queue and backpressure implementation; large-scale incremental merge engine; manual match/consent adjudication; clinical code-set validation and reversals; SSO/MFA and production identity lifecycle; row-level security as defense in depth; comprehensive audit trail/merge decision UI; metrics endpoint; per-record dead-letter queue; external alert delivery; worklist UI. Raw source evidence and outcome actor/time history are retained, but they are not a complete compliance audit system.
+
+## AI usage
+
+OpenAI Codex assisted with implementation, the Java 21/Spring Boot migration, tests, documentation, local verification, Git operations and deployment configuration. It inspected the supplied synthetic exports locally using aggregate checks; raw exports and credentials were excluded from public source and deployment assets. Matching, consent, claims and priority assumptions are documented as unconfirmed rather than attributed to stakeholders. The repository owner selected the hosting approach and authorized account actions. This note covers Stage 2 build assistance only; later assessment explain-back, reasoning and judgment stages remain the owner's responsibility.

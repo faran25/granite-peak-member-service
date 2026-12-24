@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {performance} from 'node:perf_hooks';
-import {hash} from '../src/domain.js';
-import {pool} from '../src/db.js';
+import {hash} from './lib/hash.js';
+import {pool} from './lib/db.js';
 const url=process.env.SERVICE_URL||'https://granite-peak-member-service.vercel.app';
 async function call(path,body,token){const r=await fetch(url+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});assert(r.ok,'Unexpected HTTP status '+r.status);return r.json();}
 try{
