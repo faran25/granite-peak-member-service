@@ -17,7 +17,7 @@ try{
  const members=await read();const evidence=(await pool.query("SELECT payload FROM source_events WHERE tenant=$1 AND kind='members'",[tenant])).rows.map(r=>r.payload);
  const timestamp=r=>Date.parse(r._time||r.last_contact_at||r.snapshot_date);
  for(const {id,data} of members){const rows=evidence.filter(r=>current.get(r.member_id)===id).sort((a,b)=>timestamp(a)-timestamp(b)||(a._version||0)-(b._version||0)||hash(a).localeCompare(hash(b)));
-  for(const field of ['first_name','last_name','sex','birth_year','phone','preferred_language','care_manager','risk_level']){const chosen=rows.filter(r=>r[field]!=null).at(-1);if(chosen)assert.equal(data[field],chosen[field],'Source field precedence mismatch');}
+  for(const field of ['first_name','last_name','sex','birth_year','phone','preferred_language','care_manager','risk_level']){const chosen=rows.filter(r=>r[field]!=null).at(-1);if(chosen)assert(data[field]===chosen[field],'Source field precedence mismatch');}
   const revoked=Math.max(-Infinity,...rows.filter(r=>r.outreach_opt_out===true).map(timestamp));const granted=Math.max(-Infinity,...rows.filter(r=>r._version===2&&r.outreach_opt_out===false).map(timestamp));
   const blocked=revoked!==-Infinity?granted<=revoked:!rows.some(r=>typeof r.outreach_opt_out==='boolean');assert.equal(data.outreach_opt_out,blocked,'Consent precedence mismatch');
  }
