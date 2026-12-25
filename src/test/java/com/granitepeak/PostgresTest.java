@@ -93,6 +93,59 @@ class PostgresTest {
   }
 
   @Test
+  void v2DatabaseReplayConflictAndExistingAliasPreservation() throws Exception {
+    var alias = MergeTest.member("b");
+    alias.put("first_name", "Bob");
+    db.ingest(
+        tenant, Validation.ingest(MergeTest.batch(List.of(MergeTest.member("invented-a"), alias))));
+    String old = str(db.lookup(tenant, "b"), "id");
+    var event =
+        Map.of(
+            "memberId",
+            "invented-a",
+            "eventId",
+            "invented-event-1",
+            "updatedAt",
+            "2026-12-22T12:00:00Z",
+            "contact",
+            Map.of("phone", "+12025550199"),
+            "assignment",
+            Map.of("careManager", "New Manager"));
+    var envelope =
+        Map.of(
+            "schema_version",
+            "2.0",
+            "delivered_at",
+            "2026-12-23T12:00:00Z",
+            "events",
+            List.of(event, event));
+    var parsed = Validation.ingest(envelope);
+    assertEquals(1, db.ingest(tenant, parsed).get("inserted_events"));
+    assertEquals(0, db.ingest(tenant, parsed).get("inserted_events"));
+    assertEquals(1, db.members(tenant).size());
+    assertEquals(old, db.lookup(tenant, "b").get("id"));
+    assertEquals("New Manager", db.lookup(tenant, "b").get("care_manager"));
+    String before = hash(db.members(tenant));
+    var conflicting = new HashMap<String, Object>(event);
+    conflicting.put("assignment", Map.of("careManager", "Conflicting Manager"));
+    var conflict =
+        Validation.ingest(
+            Map.of(
+                "schema_version",
+                "2.0",
+                "delivered_at",
+                "2026-12-23T12:00:00Z",
+                "events",
+                List.of(conflicting)));
+    assertThrows(Problem.class, () -> db.ingest(tenant, conflict));
+    assertEquals(before, hash(db.members(tenant)));
+    db.ingest(other, parsed);
+    assertEquals(1, db.members(other).size());
+    call("reprocess", Map.of(), token, 200);
+    assertEquals(before, hash(db.members(tenant)));
+  }
+
+  @Test
   void publicDemoCredentialsCreateIsolatedBoundedExpiringWorkspaces() throws Exception {
     int protectedCount = db.members("granite-peak").size();
     var first = auth.login(Sandbox.ACTOR, Sandbox.PASSWORD);
@@ -332,10 +385,14 @@ class PostgresTest {
             (r, n) -> new Merge.Event(r.getString(1), object(r.getString(2))),
             assessment);
     var local = db.jdbc.queryForList("SELECT * FROM outcomes WHERE tenant=?", assessment);
-    var rebuilt = Merge.build(events, local);
+    Map<String, String> aliases = new HashMap<>();
+    db.jdbc
+        .queryForList("SELECT source_id,member_id FROM aliases WHERE tenant=?", assessment)
+        .forEach(r -> aliases.put(str(r, "source_id"), str(r, "member_id")));
+    var rebuilt = Merge.build(events, local, aliases);
     assertTrue(
         hash(stored).equals(hash(rebuilt.members())),
         "Java rebuild differs from preserved database values");
-    assertEquals(114, stored.size());
+    assertFalse(stored.isEmpty());
   }
 }

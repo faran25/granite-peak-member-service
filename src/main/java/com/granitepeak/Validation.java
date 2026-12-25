@@ -74,6 +74,7 @@ final class Validation {
 
   @SuppressWarnings("unchecked")
   static Batch ingest(Map<String, Object> input) {
+    if (input.containsKey("schema_version")) return SourceAdapter.adapt(input);
     String kind = text(input, "kind", 20, true);
     if (!Set.of("members", "claims").contains(kind)) throw Problem.invalid();
     keys(

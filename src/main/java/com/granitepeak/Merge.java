@@ -99,28 +99,73 @@ final class Merge {
         : OffsetDateTime.parse(s).toInstant().toEpochMilli();
   }
 
+  static long eventMillis(Map<String, Object> r) {
+    return millis(
+        r.get("_time") != null
+            ? r.get("_time")
+            : r.get("last_contact_at") != null ? r.get("last_contact_at") : r.get("snapshot_date"));
+  }
+
   static Comparator<Map<String, Object>> order =
       Comparator.<Map<String, Object>>comparingLong(
               m ->
                   millis(
-                      m.get("last_contact_at") != null
-                          ? m.get("last_contact_at")
-                          : m.get("snapshot_date")))
+                      m.get("_time") != null
+                          ? m.get("_time")
+                          : m.get("last_contact_at") != null
+                              ? m.get("last_contact_at")
+                              : m.get("snapshot_date")))
+          .thenComparingInt(m -> ((Number) m.getOrDefault("_version", 0)).intValue())
           .thenComparing(Json::hash);
 
   static Result build(List<Event> events, List<Map<String, Object>> local) {
+    return build(events, local, Map.of());
+  }
+
+  static Result build(
+      List<Event> events, List<Map<String, Object>> local, Map<String, String> priorAliases) {
     List<Map<String, Object>> records =
         events.stream().filter(e -> e.kind.equals("members")).map(Event::payload).toList();
     List<Map<String, Object>> claims =
         events.stream().filter(e -> e.kind.equals("claims")).map(Event::payload).toList();
     Map<String, String> parent = new HashMap<>(), keys = new HashMap<>();
     Map<String, Set<String>> sourceKeys = new HashMap<>();
-    for (var r : records) {
+    Map<String, String> priorRoots = new HashMap<>();
+    priorAliases.forEach(
+        (source, golden) -> {
+          String root = priorRoots.putIfAbsent(golden, source);
+          find(parent, source);
+          if (root != null) {
+            String a = find(parent, source), b = find(parent, root);
+            if (!a.equals(b)) parent.put(a.compareTo(b) < 0 ? b : a, a.compareTo(b) < 0 ? a : b);
+          }
+        });
+    Set<String> modern = new HashSet<>();
+    for (var r : records) if (r.containsKey("_time")) modern.add(str(r, "member_id"));
+    Map<String, Map<String, Object>> projected = new HashMap<>();
+    records.stream()
+        .sorted(order)
+        .forEach(
+            r -> {
+              var m = projected.computeIfAbsent(str(r, "member_id"), k -> new HashMap<>());
+              r.forEach(
+                  (k, v) -> {
+                    if (v != null) m.put(k, v);
+                  });
+            });
+    List<Map<String, Object>> identityRows = new ArrayList<>();
+    for (var r : records) if (!modern.contains(str(r, "member_id"))) identityRows.add(r);
+    identityRows.addAll(
+        projected.entrySet().stream()
+            .filter(e -> modern.contains(e.getKey()))
+            .map(Map.Entry::getValue)
+            .toList());
+    for (var r : identityRows) {
       String strong = identity(r).strong();
       if (strong != null)
         sourceKeys.computeIfAbsent(str(r, "member_id"), k -> new HashSet<>()).add(strong);
     }
-    for (var r : records) {
+    for (var r : identityRows) {
       String source = str(r, "member_id");
       find(parent, source);
       String strong = identity(r).strong();
@@ -155,9 +200,11 @@ final class Merge {
           rs.stream()
               .filter(r -> r.get("open_gaps") != null)
               .sorted(
-                  Comparator.<Map<String, Object>, String>comparing(r -> str(r, "snapshot_date"))
-                      .thenComparingLong(r -> millis(r.get("last_contact_at")))
-                      .thenComparing(Json::hash))
+                  Comparator.<Map<String, Object>>comparingLong(
+                          r ->
+                              millis(
+                                  r.get("_time") != null ? r.get("_time") : r.get("snapshot_date")))
+                      .thenComparing(order))
               .toList();
       var gapRow = gapRows.isEmpty() ? null : gapRows.getLast();
       String snapshot =
@@ -177,10 +224,26 @@ final class Merge {
                                       && g.equals(CLAIM_MAP.get(str(c, "code")))
                                       && str(c, "service_date").compareTo(gapDate) >= 0))
               .toList());
+      long revoke =
+          rs.stream()
+              .filter(r -> Boolean.TRUE.equals(r.get("outreach_opt_out")))
+              .mapToLong(r -> eventMillis(r))
+              .max()
+              .orElse(Long.MIN_VALUE);
+      long grant =
+          rs.stream()
+              .filter(
+                  r ->
+                      Integer.valueOf(2).equals(r.get("_version"))
+                          && Boolean.FALSE.equals(r.get("outreach_opt_out")))
+              .mapToLong(r -> eventMillis(r))
+              .max()
+              .orElse(Long.MIN_VALUE);
       m.put(
           "outreach_opt_out",
-          rs.stream().anyMatch(r -> Boolean.TRUE.equals(r.get("outreach_opt_out")))
-              || rs.stream().noneMatch(r -> r.get("outreach_opt_out") instanceof Boolean));
+          revoke != Long.MIN_VALUE
+              ? grant <= revoke
+              : rs.stream().noneMatch(r -> r.get("outreach_opt_out") instanceof Boolean));
       m.put(
           "enrollment_status",
           rs.stream().anyMatch(r -> "deceased".equals(r.get("enrollment_status")))
@@ -207,13 +270,19 @@ final class Merge {
         }
       }
       m.remove("member_id");
+      m.keySet().removeIf(k -> k.startsWith("_"));
       m.put("id", id);
       m.put("source_ids", sources);
       m.put(
           "review_required",
           sources.stream().anyMatch(s -> sourceKeys.getOrDefault(s, Set.of()).size() > 1));
       members.add(m);
-      identities.put(id, rs.stream().map(Merge::identity).toList());
+      identities.put(
+          id,
+          identityRows.stream()
+              .filter(r -> sources.contains(str(r, "member_id")))
+              .map(Merge::identity)
+              .toList());
     }
     for (int a = 0; a < members.size(); a++)
       for (int b = a + 1; b < members.size(); b++) {

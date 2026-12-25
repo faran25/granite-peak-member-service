@@ -21,6 +21,7 @@ class PrivacyFilter extends OncePerRequestFilter {
           "/v1/session",
           "/v1/logout",
           "/v1/ingest",
+          "/v1/reprocess",
           "/v1/members/lookup",
           "/v1/members/search",
           "/v1/worklist",

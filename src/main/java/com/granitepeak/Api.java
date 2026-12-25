@@ -36,7 +36,7 @@ class Api {
     try {
       if (!Boolean.TRUE.equals(
           db.jdbc.queryForObject(
-              "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=4)", Boolean.class)))
+              "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=5)", Boolean.class)))
         throw new IllegalStateException();
       return Map.of("status", "ready");
     } catch (Exception e) {
@@ -85,6 +85,17 @@ class Api {
       throw e;
     }
     return db.ingest(a.tenant(), b);
+  }
+
+  @PostMapping("/v1/reprocess")
+  Map<String, Object> reprocess(HttpServletRequest req) {
+    var a = actor(req);
+    admin(a);
+    return db.tx.execute(
+        status -> {
+          db.lock(a.tenant());
+          return Map.of("members", db.rebuild(a.tenant()));
+        });
   }
 
   @PostMapping("/v1/members/lookup")

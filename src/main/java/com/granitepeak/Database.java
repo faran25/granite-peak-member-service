@@ -28,7 +28,7 @@ class Database {
     tx.executeWithoutResult(
         status -> {
           jdbc.execute("SELECT pg_advisory_xact_lock(10101)");
-          for (int i = 1; i <= 4; i++) {
+          for (int i = 1; i <= 5; i++) {
             boolean exists =
                 jdbc.queryForObject(
                     "SELECT to_regclass('schema_migrations') IS NOT NULL", Boolean.class);
@@ -43,7 +43,8 @@ class Database {
                         "001_initial.sql",
                         "002_auth_limits_redirects.sql",
                         "003_outcome_tenant_key.sql",
-                        "004_demo_workspaces.sql")
+                        "004_demo_workspaces.sql",
+                        "005_v2_event_identity.sql")
                     .get(i - 1);
             try {
               jdbc.execute(
@@ -92,7 +93,10 @@ class Database {
             (r, n) -> new Merge.Event(r.getString(1), object(r.getString(2))),
             tenant);
     var outcomes = jdbc.queryForList("SELECT * FROM outcomes WHERE tenant=?", tenant);
-    var result = Merge.build(events, outcomes);
+    Map<String, String> previous = new HashMap<>();
+    jdbc.queryForList("SELECT source_id,member_id FROM aliases WHERE tenant=?", tenant)
+        .forEach(r -> previous.put(str(r, "source_id"), str(r, "member_id")));
+    var result = Merge.build(events, outcomes, previous);
     jdbc.update(
         "INSERT INTO golden_redirects(tenant,old_id,source_anchor) SELECT"
             + " tenant,id,data->'source_ids'->>0 FROM members WHERE tenant=? ON CONFLICT DO"
@@ -138,6 +142,24 @@ class Database {
       return tx.execute(
           status -> {
             lock(tenant);
+            Map<String, String> eventIds = new HashMap<>();
+            for (var row : b.rows())
+              if (row.get("_event_id") != null) {
+                String id = str(row, "_event_id"), fingerprint = hash(row);
+                String previous = eventIds.putIfAbsent(id, fingerprint);
+                if (previous != null && !previous.equals(fingerprint))
+                  throw new Problem(409, "event_id_conflict");
+                var old =
+                    jdbc.query(
+                        "SELECT payload FROM source_events WHERE tenant=? AND feed=? AND"
+                            + " payload->>'_event_id'=?",
+                        (r, n1) -> object(r.getString(1)),
+                        tenant,
+                        b.feed(),
+                        id);
+                if (!old.isEmpty() && !hash(old.getFirst()).equals(fingerprint))
+                  throw new Problem(409, "event_id_conflict");
+              }
             var evidence =
                 b.rows().stream()
                     .map(
