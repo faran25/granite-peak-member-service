@@ -20,6 +20,8 @@ V1 remains enabled for overlap and rollback; automatic rejection at the deprecat
 
 Cutover verification: 24 tests passed with zero failures, errors or skips. The supplied v2 file contains six deliveries for five unique events; five unique v2 events and two v1 overlap records were accepted. The protected tenant now has 117 golden members. Live replay, repeated reprocessing, field precedence, consent and affected worklist exclusions passed; pre-existing alias groups and outcome counts were preserved.
 
+A follow-up live worklist check covered four old/new manager worklists, 28 returned entries and five affected golden members (three currently contactable). Returned member fields exactly matched current canonical records; source-clock precedence, consent exclusions, assignment moves, membership and priority ordering all passed. `scripts/verify-worklists.js` performs this read-only check using the ignored owner inputs and pre-cutover backup, printing aggregate results only.
+
 Owner verification: `scripts/v2-check.js` reads ignored cutover files, checks event replay and reprocessing stability, preserves pre-existing alias groups and outcome counts, and prints aggregates only. Synthetic regression fixtures in `V2Test` and `PostgresTest` cover field precedence, omission/null handling, consent across aliases, conflicting event IDs and tenant isolation. No raw cutover records are committed.
 
 ## Reviewer access — no private credentials needed
